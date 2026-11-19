@@ -20,6 +20,8 @@ export interface FormContextValue {
   baseline: unknown;
   tenantId: string | null;
   accountId: string | null;
+  // Lets field renderers protect identity data owned by an external directory while preserving local settings edits.
+  isExternalAccount: boolean;
 }
 
 export interface FieldScope {

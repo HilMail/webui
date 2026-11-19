@@ -25,6 +25,8 @@ interface FormProviderProps {
   baseline?: unknown;
   tenantId?: string | null;
   accountId?: string | null;
+  // This is supplied only for externally provisioned accounts so child field rows can apply selective locks.
+  isExternalAccount?: boolean;
   children: ReactNode;
 }
 
@@ -37,6 +39,7 @@ export function FormProvider({
   baseline = null,
   tenantId = null,
   accountId = null,
+  isExternalAccount = false,
   children,
 }: FormProviderProps) {
   const isCommunity = useIsCommunity();
@@ -52,6 +55,7 @@ export function FormProvider({
     baseline,
     tenantId,
     accountId,
+    isExternalAccount,
   };
   const scope: FieldScope = { path: [], readOnly };
   return (

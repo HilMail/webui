@@ -11,6 +11,7 @@ import { ArrowLeft, Check, Loader2, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { FloatingActionBar, FloatingActionDivider, FloatingActionDot } from '@/components/common/FloatingActionBar';
+import { useJmapList } from '@/data/objects';
 import { useCanAccess } from '@/hooks/usePermissions';
 import { recordRights } from '@/lib/recordRights';
 import { coerceLabel } from '@/lib/objectOptions';
@@ -289,14 +290,22 @@ export function DynamicForm({
     if (active instanceof HTMLElement && fieldsRef.current?.contains(active)) flushSync(() => active.blur());
     void saveRef.current();
   };
+  // Query external-directory presence only for account flows, so unrelated forms do not make extra JMAP requests.
+  const isAccountUser = viewName === 'x:Account/User';
+  const isAccountPassword = viewName === 'x:AccountPassword';
+  const checksExternalDirectory = isAccountUser || isAccountPassword;
+  const { data: directoryList } = useJmapList('x:Directory', { limit: 1 }, { enabled: checksExternalDirectory });
+  const hasExternalDirectory = checksExternalDirectory && (directoryList?.ids.length ?? 0) > 0;
 
   if (!schema || !resolved) return <Loading label={t('form.loadingSchema', 'Loading schema...')} />;
   if (loading) return <Loading label={t('form.loadingData', 'Loading data...')} />;
 
   const isCreate = mode === 'create';
+  // Directory-backed accounts retain editable Stalwart-local settings, while identity fields and deletion are protected below.
+  const isExternalAccount = isAccountUser && hasExternalDirectory;
   const rights = recordRights(state.original);
   const readOnly = !isCreate && (!canUpdate || !rights.mayUpdate);
-  const canDelete = !isCreate && !isSingleton && canDestroy && rights.mayDestroy;
+  const canDelete = !isCreate && !isSingleton && canDestroy && rights.mayDestroy && !isExternalAccount;
   const hasChanges = isDirty || pendingInput;
   const showEditActions = isCreate || hasChanges || saving;
   const subtitle = (model.parentForm ?? model.variantForm)?.subtitle;
@@ -334,6 +343,56 @@ export function DynamicForm({
       </div>
     );
   }
+
+  // Direct URLs must not bypass the account-list creation restriction when a directory owns provisioning.
+  if (isCreate && isExternalAccount) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-5">
+        {header}
+        <div className="rounded-xl border border-border bg-card p-6 shadow-xs" role="alert">
+          <h2 className="text-base font-semibold text-foreground">
+            {t('form.userCreationExternalTitle', 'User Account Creation is Managed Externally')}
+          </h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {t(
+              'form.userCreationExternalDescription',
+              'This server is configured with an external directory (such as LDAP, SQL, or OIDC). User accounts, credentials, and email aliases must be provisioned directly in your external directory authority.',
+            )}
+          </p>
+          <div className="mt-5">
+            <Button type="button" variant="outline" onClick={() => navigate(-1)}>
+              {t('common.back', 'Back to Accounts')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Password updates are delegated to the same authority and need a clear explanation instead of a server-side failure.
+  if (isAccountPassword && hasExternalDirectory) {
+    return (
+      <div className="mx-auto max-w-5xl space-y-5">
+        {header}
+        <div className="rounded-xl border border-border bg-card p-6 shadow-xs" role="alert">
+          <h2 className="text-base font-semibold text-foreground">
+            {t('form.passwordManagedExternallyTitle', 'Password Management is Handled Externally')}
+          </h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {t(
+              'form.passwordManagedExternallyDescription',
+              'This server authenticates accounts against an external directory. Password and authentication credentials must be updated directly in your directory provider.',
+            )}
+          </p>
+          <div className="mt-5">
+            <Button type="button" variant="outline" onClick={() => navigate(-1)}>
+              {t('common.back', 'Back')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   const deleteLabel = (
     resolved.list?.singularName ??
     resolved.object.objectType.description ??
@@ -362,6 +421,20 @@ export function DynamicForm({
   return (
     <div ref={rootRef} className={cn('mx-auto space-y-5', showIndex ? 'max-w-6xl' : 'max-w-5xl')}>
       {header}
+
+      {isExternalAccount && !isCreate && (
+        <div className="rounded-xl border border-border bg-card p-4 shadow-xs" role="alert">
+          <h2 className="text-sm font-semibold text-foreground">
+            {t('form.accountManagedExternallyTitle', 'Account Managed by External Directory')}
+          </h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t(
+              'form.accountManagedExternallyDescription',
+              'This account is managed by an external directory (such as LDAP, SQL, or OIDC). Identity and credentials are managed directly in your directory authority, while local roles, permissions, and quotas may be configured below.',
+            )}
+          </p>
+        </div>
+      )}
 
       {errorText && (
         <div className="rounded-xl bg-destructive-soft p-4" role="alert">
@@ -404,6 +477,7 @@ export function DynamicForm({
             baseline={state.original}
             tenantId={typeof tenantValue === 'string' ? tenantValue : null}
             accountId={requestAccount}
+            isExternalAccount={isExternalAccount}
           >
             {Before && (
               <div id={sectionId(PANEL_BEFORE)} tabIndex={-1} className="scroll-mt-20 outline-none empty:hidden">

@@ -12,6 +12,7 @@ import { Loader2, Plus, Table2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EnterpriseUpsell } from '@/components/common/EnterpriseUpsell';
+import { useJmapList } from '@/data/objects';
 import { useIsCommunity, usePermissionCheckers } from '@/hooks/usePermissions';
 import { useResolvedView } from '@/hooks/useResolvedView';
 import { withDestroyContentsNotice } from '@/lib/destroyContents';
@@ -216,8 +217,12 @@ function ListHeader({
   const obj = resolved.object;
   const { ownAccount } = account;
   const AccountPicker = BOOKING_ACCOUNT_OBJECTS.has(obj.objectName) ? DELEGATED_ACCOUNT_PICKER : null;
+  // Directory-backed accounts must be provisioned and deleted in their source directory, not in WebAdmin.
+  const isAccountUser = viewName === 'x:Account/User';
+  const { data: directoryList } = useJmapList('x:Directory', { limit: 1 }, { enabled: isAccountUser });
+  const hasExternalDirectory = isAccountUser && (directoryList?.ids.length ?? 0) > 0;
   const canCreate =
-    !createBlocked && obj.objectType.type === 'object' && checkers.hasObjectPermission(obj.permissionPrefix, 'Create');
+    !hasExternalDirectory && !createBlocked && obj.objectType.type === 'object' && checkers.hasObjectPermission(obj.permissionPrefix, 'Create');
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 px-1 pb-1 pt-3">
       <div className="min-w-0">
@@ -232,6 +237,11 @@ function ListHeader({
           </Suspense>
         )}
         {extra}
+        {hasExternalDirectory && (
+          <span className="rounded-md border border-border px-3 py-1.5 text-xs text-muted-foreground">
+            {t('list.managedByExternalDirectory', 'Managed by external directory')}
+          </span>
+        )}
         {canCreate && section && (
           <Button onClick={() => navigate(`/${section}/${viewName}/new`)}>
             <Plus aria-hidden />
@@ -278,16 +288,30 @@ function DynamicListView({ viewName, schema, resolved, list, account, switcher }
   const section = viewToSection[viewName];
 
   const isObject = obj.objectType.type === 'object';
-  const massActions = resolveMassActions(
+  // Directory-backed accounts must be provisioned and deleted in their source directory, not in WebAdmin.
+  const isAccountUser = viewName === 'x:Account/User';
+  const { data: directoryList } = useJmapList('x:Directory', { limit: 1 }, { enabled: isAccountUser });
+  const hasExternalDirectory = isAccountUser && (directoryList?.ids.length ?? 0) > 0;
+
+  const availableMassActions = resolveMassActions(
     list.massActions,
     { isObject, permissionPrefix: obj.permissionPrefix },
     checkers,
     t('list.delete', 'Delete'),
   );
-  const itemActions = resolveItemActions(schema, list.itemActions, obj.permissionPrefix, {
+  // Retain non-destructive actions while removing only deletions that would desynchronize the external authority.
+  const massActions =
+    isAccountUser && hasExternalDirectory
+      ? availableMassActions.filter(({ action }) => action.type !== 'delete')
+      : availableMassActions;
+  const availableItemActions = resolveItemActions(schema, list.itemActions, obj.permissionPrefix, {
     hasObjectPermission: checkers.hasObjectPermission,
     isCommunity,
   });
+  const itemActions =
+    isAccountUser && hasExternalDirectory
+      ? availableItemActions.filter((action) => !(action.kind === 'mutation' && action.action.type === 'delete'))
+      : availableItemActions;
   const visibleFilters = (list.filters ?? []).filter(
     (f) => f.type !== 'objectId' || canAccessView(schema, f.objectName, 'Get', checkers),
   );

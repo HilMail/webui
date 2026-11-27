@@ -7,18 +7,22 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 
+import { LIST_PAGE_SIZE, sanitizePageSize } from '@/components/lists/listQuery';
+
 type Theme = 'light' | 'dark';
 
 interface UIState {
   theme: Theme;
   themeChoice: Theme | null;
   cookieNotice: string | null;
+  listPageSize: number;
   sidebarOpen: boolean;
   activeSection: string;
 
   toggleTheme: () => void;
   setTheme: (theme: Theme) => void;
   applyDefaultScheme: (theme: Theme) => void;
+  setListPageSize: (pageSize: number) => void;
   toggleSidebar: () => void;
   setSidebarOpen: (open: boolean) => void;
   setActiveSection: (section: string) => void;
@@ -27,14 +31,15 @@ interface UIState {
 interface PersistedUI {
   theme?: Theme;
   cookieNotice?: string;
+  listPageSize?: number;
 }
 
 function isTheme(value: unknown): value is Theme {
   return value === 'light' || value === 'dark';
 }
 
-export function persistedUI(state: Pick<UIState, 'themeChoice' | 'cookieNotice'>): PersistedUI {
-  const out: PersistedUI = {};
+export function persistedUI(state: Pick<UIState, 'themeChoice' | 'cookieNotice' | 'listPageSize'>): PersistedUI {
+  const out: PersistedUI = { listPageSize: state.listPageSize };
   if (state.themeChoice) out.theme = state.themeChoice;
   if (state.cookieNotice) out.cookieNotice = state.cookieNotice;
   return out;
@@ -48,6 +53,8 @@ export function mergePersistedUI<T extends UIState>(persisted: unknown, current:
     themeChoice: choice,
     theme: choice ?? current.theme,
     cookieNotice: typeof p.cookieNotice === 'string' ? p.cookieNotice : null,
+    // Sanitize rehydrated page sizes so stale or manually edited storage values stay within supported bounds.
+    listPageSize: sanitizePageSize(typeof p.listPageSize === 'number' ? p.listPageSize : current.listPageSize),
   };
 }
 
@@ -118,6 +125,8 @@ export const useUIStore = create<UIState>()(
       theme: storedBrandScheme() ?? systemTheme(),
       themeChoice: null,
       cookieNotice: null,
+      // Default to 100 rows per page for denser operational tables while letting users step down or up.
+      listPageSize: LIST_PAGE_SIZE,
       sidebarOpen: typeof window !== 'undefined' ? (window.matchMedia?.('(min-width: 768px)').matches ?? true) : true,
       activeSection: '',
 
@@ -136,6 +145,10 @@ export const useUIStore = create<UIState>()(
         if (get().themeChoice || get().theme === theme) return;
         applyThemeClass(theme);
         set({ theme });
+      },
+
+      setListPageSize: (pageSize) => {
+        set({ listPageSize: sanitizePageSize(pageSize) });
       },
 
       toggleSidebar: () => {
@@ -159,6 +172,7 @@ export const useUIStore = create<UIState>()(
         return (state) => {
           if (state) {
             applyThemeClass(state.theme);
+            state.listPageSize = sanitizePageSize(state.listPageSize);
           }
         };
       },

@@ -8,6 +8,8 @@ import { buildJmapFilter } from '@/lib/listFilter';
 import type { ListPageParams } from '@/data/keys';
 import type { ResolvedSchema } from '@/lib/schemaResolver';
 import type { Field, Form, List } from '@/types/schema';
+import { isClientSortableColumn } from '@/lib/schemaDeviationTypes';
+import { expandListProperties } from '@/lib/syntheticColumns';
 import type { ListSort, ListUrlState } from './listUrlState';
 
 export const LIST_PAGE_SIZE = 25;
@@ -37,8 +39,18 @@ export function buildListFilter(
   return Object.keys(filter).length > 0 ? filter : undefined;
 }
 
-export function effectiveSort(sort: ListSort | null, list: Pick<List, 'sort'>): ListSort | null {
-  return sort && list.sort?.includes(sort.field) ? sort : null;
+export function effectiveSort(sort: ListSort | null, list: Pick<List, 'sort' | 'columns'>): ListSort | null {
+  if (!sort) return null;
+  // Accept client-sortable synthetic columns alongside server-declared sort fields.
+  const clientSortable = list.columns.some((c) => c.name === sort.field && isClientSortableColumn(c));
+  return list.sort?.includes(sort.field) || clientSortable ? sort : null;
+}
+
+/** Returns only server-supported sort criteria so synthetic columns are never sent to JMAP `/query`. */
+export function serverSort(sort: ListSort | null, list: Pick<List, 'sort' | 'columns'>): ListSort | null {
+  const effective = effectiveSort(sort, list);
+  if (!effective || list.sort?.includes(effective.field)) return effective;
+  return null;
 }
 
 export function buildListSort(sort: ListSort | null): Record<string, unknown>[] | undefined {
@@ -53,13 +65,13 @@ export function buildListPageParams(
   labelProperty?: string,
   extraProperties: readonly string[] = [],
 ): ListPageParams {
-  const properties = ['id', ...list.columns.map((c) => c.name)];
+  const properties = expandListProperties(list.columns);
   for (const property of labelProperty ? [labelProperty, ...extraProperties] : extraProperties) {
     if (!properties.includes(property)) properties.push(property);
   }
   const params: ListPageParams = {
     filter: buildListFilter(state.filters, list, objectName),
-    sort: buildListSort(effectiveSort(state.sort, list)),
+    sort: buildListSort(serverSort(state.sort, list)),
     limit: pageSize,
     calculateTotal: true,
     properties,

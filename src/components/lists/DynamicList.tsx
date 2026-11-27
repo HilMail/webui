@@ -506,7 +506,7 @@ function DynamicListView({ viewName, schema, resolved, list, account, switcher }
         (delegatedName && listState.refused ? (
           <DelegationRefusal name={delegatedName} />
         ) : (
-          <ListError message={listState.error} onRetry={listState.refetch} />
+          <ListError message={listState.error} onRetry={listState.refetch} onDismiss={listState.clientMode ? listState.clearClientOverrides : undefined} />
         ))}
       {actions.error && <ListError message={actions.error} onDismiss={actions.clearError} />}
 

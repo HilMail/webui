@@ -17,7 +17,7 @@ import { useSchemaStore } from '@/stores/schemaStore';
 import { JmapMethodError } from '@/services/errors';
 import { isRefusal } from './refusal';
 import type { List } from '@/types/schema';
-import { planClientMode, sortClientRows } from './clientList';
+import { planClientMode, processClientRows } from './clientList';
 import {
   LIST_PAGE_SIZE,
   buildListFilter,
@@ -96,17 +96,21 @@ export function useDynamicList(
           ]
         : [],
   );
-  const plan = planClientMode(effectiveList, state);
+  const plan = planClientMode(effectiveList, objectName ?? '', state);
+  const allProperties =
+    plan.requiredProperties.length > 0 && pageParams.properties
+      ? [...new Set([...pageParams.properties, ...plan.requiredProperties])]
+      : pageParams.properties;
 
   const query = useJmapList(enabledObject, pageParams, { keepPrevious: true, enabled: !plan.client });
 
-  // When sorting by a synthetic column, pull all matching rows once and sort/slice locally.
+  // When client-only sorting or filtering is active, pull matching rows once and filter/sort/slice locally.
   const allQuery = useJmapListAll(plan.client ? enabledObject : null, {
     filter: pageParams.filter,
     sort: pageParams.sort,
-    properties: pageParams.properties,
+    properties: allProperties,
   });
-  const sortedRows = plan.client && allQuery.data ? sortClientRows(allQuery.data, plan.clientSort) : null;
+  const sortedRows = plan.client && allQuery.data ? processClientRows(allQuery.data, plan) : null;
 
   const anchorLost =
     !plan.client &&

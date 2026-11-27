@@ -32,6 +32,7 @@ import { BOOKING_ACCOUNT_OBJECTS } from '@/features/booking/accountObjects';
 import { cn } from '@/lib/utils';
 import { recordRights } from '@/lib/recordRights';
 import type { ItemActionDialog, ListViewDefinition } from '@/extensions/types';
+import { useUIStore } from '@/stores/uiStore';
 import type { List, Schema } from '@/types/schema';
 import type { ResolvedView } from '@/lib/schemaResolver';
 
@@ -267,6 +268,7 @@ function DynamicListView({ viewName, schema, resolved, list, account, switcher }
   const checkers = usePermissionCheckers();
   const isCommunity = useIsCommunity();
   const edition = useAccountStore((s) => s.edition);
+  const setListPageSize = useUIStore((s) => s.setListPageSize);
   const [upsellOpen, setUpsellOpen] = useState(false);
   const [confirm, setConfirm] = useState<PendingConfirm | null>(null);
   const [actionDialog, setActionDialog] = useState<{
@@ -595,6 +597,12 @@ function DynamicListView({ viewName, schema, resolved, list, account, switcher }
             count={items.length}
             pluralName={list.pluralName}
             disabled={listState.isFetching}
+            pageSize={listState.pageSize}
+            onPageSize={(nextSize) => {
+              setListPageSize(nextSize);
+              selection.clear();
+              listState.resetPage();
+            }}
             onPrev={listState.prevPage}
             onNext={listState.nextPage}
           />

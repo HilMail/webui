@@ -20,6 +20,7 @@ import { CreatedValuesDialog } from '@/components/forms/CreatedValuesDialog';
 import { FormProvider } from '@/components/forms/FormProvider';
 import { EnclosingSchemaContext } from '@/components/forms/formContext';
 import { FormSections } from '@/components/forms/FormSections';
+import { RawJsonDialog } from '@/components/forms/RawJsonDialog';
 import { UnsavedChangesDialog } from '@/components/forms/UnsavedChangesDialog';
 import { formFieldLabels } from '@/components/forms/formLogic';
 import { useDynamicForm, type DynamicFormModel, type DynamicFormOptions } from '@/components/forms/useDynamicForm';
@@ -293,7 +294,8 @@ export function DynamicForm({
   // Query external-directory presence only for account flows, so unrelated forms do not make extra JMAP requests.
   const isAccountUser = viewName === 'x:Account/User';
   const isAccountPassword = viewName === 'x:AccountPassword';
-  const checksExternalDirectory = isAccountUser || isAccountPassword;
+  const isDomain = viewName === 'x:Domain';
+  const checksExternalDirectory = isAccountUser || isAccountPassword || isDomain;
   const { data: directoryList } = useJmapList('x:Directory', { limit: 1 }, { enabled: checksExternalDirectory });
   const hasExternalDirectory = checksExternalDirectory && (directoryList?.ids.length ?? 0) > 0;
 
@@ -326,6 +328,7 @@ export function DynamicForm({
         <h1 className="page-title break-words">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p>}
       </div>
+      {!isCreate && !model.loadFailed && <RawJsonDialog title={title} original={state.original} draft={state.data} />}
     </div>
   );
 
@@ -471,6 +474,7 @@ export function DynamicForm({
         >
           <FormProvider
             schema={schema}
+            viewName={viewName}
             mode={mode}
             readOnly={readOnly}
             recordLabel={model.recordLabel}
@@ -478,6 +482,7 @@ export function DynamicForm({
             tenantId={typeof tenantValue === 'string' ? tenantValue : null}
             accountId={requestAccount}
             isExternalAccount={isExternalAccount}
+            hasExternalDirectory={hasExternalDirectory}
           >
             {Before && (
               <div id={sectionId(PANEL_BEFORE)} tabIndex={-1} className="scroll-mt-20 outline-none empty:hidden">

@@ -6,7 +6,7 @@
 
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Lock } from 'lucide-react';
+import { Info, Lock } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Markdown } from '@/components/common/Markdown';
 import { HelpTooltip } from '@/components/common/HelpTooltip';
@@ -23,6 +23,7 @@ import {
   useFormContext,
 } from '@/components/forms/formContext';
 import { fieldPath, requiredMarker } from '@/components/forms/formLogic';
+import { getExternalPolicyFieldNotice } from "@/lib/externalPolicyNotices";
 import { resolveObject } from '@/lib/schemaResolver';
 import { cn } from '@/lib/utils';
 import type { ControlProps } from '@/components/forms/widgets/types';
@@ -102,6 +103,7 @@ export function FieldRow({
   readOnly: forceReadOnly = false,
   onBlur,
 }: FieldRowProps) {
+  const { t } = useTranslation();
   const ctx = useFormContext();
   const scope = useFieldScope();
   const container = useEnclosingSchema();
@@ -113,6 +115,11 @@ export function FieldRow({
   const ids = fieldIds(ctx.idPrefix, path);
   const topLevel = scope.path.length === 0;
   const error = givenError ?? (topLevel ? undefined : nestedErrors[fieldPath(path)]);
+  // Warn admins when a field is owned or periodically overwritten by HilMail's external-directory sync loops.
+  const policyNotice =
+    topLevel && ctx.mode === 'edit'
+      ? getExternalPolicyFieldNotice(ctx.viewName, formField.name, ctx.hasExternalDirectory)
+      : null;
   const referencesLocked =
     ft.type === 'objectId' && ctx.isCommunity && !!resolveObject(ctx.schema, ft.objectName)?.enterprise;
   const locked = isEnterpriseLockedIn(ctx, field.enterprise);
@@ -192,6 +199,20 @@ export function FieldRow({
         )}
       </div>
       <div className={cn('min-w-0 space-y-1.5', layout === 'inline' && 'pt-0.5', asValue && '@xl:pt-2')}>
+        {policyNotice && (
+          <div
+            className="flex items-start gap-2 rounded-lg border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground"
+            role="note"
+          >
+            <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-foreground/70" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="font-medium text-foreground">{t(policyNotice.titleKey, policyNotice.defaultTitle)}</p>
+              <p className="mt-0.5 leading-relaxed">
+                {t(policyNotice.descriptionKey, policyNotice.defaultDescription)}
+              </p>
+            </div>
+          </div>
+        )}
         <div className={cn(locked && 'opacity-60')}>{body}</div>
         {RowAddon && <RowAddon {...widgetProps} />}
         {layout !== 'inline' && <FieldError id={ids.errorId} error={error} />}

@@ -23,7 +23,7 @@ interface BlobEditorProps extends WidgetProps<FieldTypeBlobId> {
 
 function BlobEditor({ value, onChange, readOnly, control, addon }: BlobEditorProps) {
   const { t } = useTranslation();
-  const { recordLabel, baseline } = useFormContext();
+  const { baseline } = useFormContext();
   const [edited, setEdited] = useState<string | null>(null);
   if (edited !== null && value !== edited) {
     setEdited(null);

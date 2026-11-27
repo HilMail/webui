@@ -23,6 +23,7 @@ interface BlobEditorProps extends WidgetProps<FieldTypeBlobId> {
 
 function BlobEditor({ value, onChange, readOnly, control, addon }: BlobEditorProps) {
   const { t } = useTranslation();
+  const { recordLabel, baseline } = useFormContext();
   const [edited, setEdited] = useState<string | null>(null);
   if (edited !== null && value !== edited) {
     setEdited(null);
@@ -30,6 +31,20 @@ function BlobEditor({ value, onChange, readOnly, control, addon }: BlobEditorPro
   const isOwnEdit = edited !== null && value === edited;
   const blobId = !isOwnEdit && typeof value === 'string' && value.length > 0 ? value : null;
   const blob = useBlobText(blobId);
+
+  // Retain the initially fetched blob text across local edits so Sieve diff view still compares against the saved server script.
+  const [savedTextState, setSavedTextState] = useState<{ baseline: unknown; text: string | undefined }>({
+    baseline,
+    text: undefined,
+  });
+  if (savedTextState.baseline !== baseline) {
+    setSavedTextState({
+      baseline,
+      text: typeof blob.data === 'string' ? blob.data : undefined,
+    });
+  } else if (typeof blob.data === 'string' && savedTextState.text !== blob.data) {
+    setSavedTextState({ baseline, text: blob.data });
+  }
 
   if (blobId && blob.isPending) {
     return (
@@ -70,6 +85,7 @@ function BlobEditor({ value, onChange, readOnly, control, addon }: BlobEditorPro
         <LazySieveEditor
           {...control}
           value={text}
+          baselineValue={savedTextState.text}
           onCommit={(next) => {
             setEdited(next);
             onChange(next);

@@ -453,7 +453,13 @@
     "entriesSample_other": "{{list}} and {{count}} more",
     "midnight": "midnight",
     "tableSummary": "{{changed}} of {{total}} changed",
-    "summaryLabel": "{{label}}:"
+    "summaryLabel": "{{label}}:",
+    "sieveBadge": "SIEVE",
+    "lineCount_one": "{{count}} line",
+    "lineCount_other": "{{count}} lines",
+    "readOnly": "Read-only",
+    "wordWrap": "Wrap",
+    "sieveSourceCopy": "Sieve script"
   },
   "filters": {
     "after": "After",

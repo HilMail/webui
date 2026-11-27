@@ -38,6 +38,7 @@ import type { ResolvedView } from '@/lib/schemaResolver';
 
 import { QUOTA_STATE_FILTER_KEY, QUOTA_STATES, type QuotaStateFilter } from './clientList';
 import { FilterBar } from './FilterBar';
+import { ExportCsvButton } from './ExportCsvButton';
 import { ListTable } from './ListTable';
 import { ListError, ListMessage, ListSpinner } from './ListStates';
 import { DelegationRefusal } from './DelegationRefusal';
@@ -133,7 +134,18 @@ function SwitchableList({ views, ...props }: DynamicListViewProps & { views: Lis
         resolved={props.resolved}
         list={props.list}
         account={props.account}
-        extra={switcher}
+        extra={<>
+          {switcher}
+          {/* Only table views have loaded rows to export. */}
+          <ExportCsvButton
+            schema={schema}
+            objectName={objectName}
+            fileBase={exportFileBase}
+            columns={list.columns}
+            fields={fields}
+            rows={loadedRows}
+            disabled={listState.isLoading}
+          />
         createBlocked={refused}
       />
       <RefusalReporter value={setRefused}>
@@ -497,6 +509,11 @@ function DynamicListView({ viewName, schema, resolved, list, account, switcher }
 
   const isQueuedMessage = objectName === 'x:QueuedMessage';
   const showRowActionsColumn = itemActions.length > 0 || isQueuedMessage;
+  const loadedRows = listState.allRows ?? items;
+  const exportFileBase = viewName
+    .replace(/^x:/, '')
+    .replace(/[^A-Za-z0-9_-]+/g, '-')
+    .toLowerCase();
 
   return (
     <div className="space-y-3.5">
@@ -505,7 +522,19 @@ function DynamicListView({ viewName, schema, resolved, list, account, switcher }
         resolved={resolved}
         list={list}
         account={account}
-        extra={switcher}
+        extra={<>
+          {switcher}
+          {/* Only table views have loaded rows to export. */}
+          <ExportCsvButton
+            schema={schema}
+            objectName={objectName}
+            fileBase={exportFileBase}
+            columns={list.columns}
+            fields={fields}
+            rows={loadedRows}
+            disabled={listState.isLoading}
+          />
+        </>}
         createBlocked={listState.refused}
       />
 

@@ -20,8 +20,11 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      report_body: ${{ steps.report.outputs.report_body }}
     steps:
       - name: Require sync credentials
+        id: creds
         env:
           SYNC_TOKEN: ${{ secrets.SYNC_FORK_TOKEN }}
         run: |
@@ -32,6 +35,7 @@ jobs:
           fi
 
       - uses: actions/checkout@v6
+        id: checkout
         with:
           # Always rebase the fork's current main, including on manual dispatch.
           repository: ${{ github.repository }}
@@ -42,12 +46,24 @@ jobs:
       - name: Rebase onto upstream
         id: rebase
         run: |
+          report_dir="$RUNNER_TEMP/sync-report"
+          mkdir -p "$report_dir"
+
           # Capture the remote tip before any work so a concurrent user push wins.
           original_sha=$(git rev-parse HEAD)
           echo "original_sha=$original_sha" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$original_sha" > "$report_dir/original_sha.txt"
+          git log -1 --format='%h — %s (%an, %ad)' --date=short "$original_sha" > "$report_dir/fork_head_meta.txt"
+
           git remote add upstream https://github.com/stalwartlabs/webui.git
-          git fetch --no-tags upstream main
+          if ! git fetch --no-tags upstream main >"$report_dir/fetch.log" 2>&1; then
+            cat "$report_dir/fetch.log"
+            exit 1
+          fi
+          cat "$report_dir/fetch.log"
           upstream_sha=$(git rev-parse FETCH_HEAD)
+          printf '%s\n' "$upstream_sha" > "$report_dir/upstream_sha.txt"
+          git log -1 --format='%h — %s (%an, %ad)' --date=short "$upstream_sha" > "$report_dir/upstream_head_meta.txt"
 
           # An idle sync must not rewrite commits or trigger a new release build.
           if git merge-base --is-ancestor "$upstream_sha" HEAD; then
@@ -55,18 +71,51 @@ jobs:
             exit 0
           fi
 
+          merge_base=$(git merge-base "$original_sha" "$upstream_sha" || true)
+          printf '%s\n' "$merge_base" > "$report_dir/merge_base.txt"
+          if [ -n "$merge_base" ]; then
+            git log -1 --format='%h — %s (%an, %ad)' --date=short "$merge_base" > "$report_dir/merge_base_meta.txt"
+            git rev-list --left-right --count "$original_sha...$upstream_sha" > "$report_dir/counts.txt"
+            git log --format='- `%h` %s (%an, %ad)' --date=short "$merge_base..$upstream_sha" > "$report_dir/upstream_commits.txt"
+            git log --reverse --format='- `%h` %s (%an, %ad)' --date=short "$merge_base..$original_sha" > "$report_dir/fork_commits.txt"
+            git diff --stat "$merge_base..$upstream_sha" > "$report_dir/upstream_diffstat.txt"
+            # Precompute files touched by both histories so later potential conflicts are visible upfront.
+            comm -12 \
+              <(git diff --name-only "$merge_base..$upstream_sha" | sort -u) \
+              <(git diff --name-only "$merge_base..$original_sha" | sort -u) \
+              > "$report_dir/overlap_files.txt"
+          fi
+
           # Keep original authors; the bot identity records only the new committer.
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          if ! git rebase "$upstream_sha"; then
+          if ! git rebase "$upstream_sha" >"$report_dir/rebase.log" 2>&1; then
+            cat "$report_dir/rebase.log"
+            # Capture rebase state and conflict markers before aborting resets the working tree.
+            rebase_dir=$(git rev-parse --git-path rebase-merge)
+            if [ -d "$rebase_dir" ]; then
+              cat "$rebase_dir/msgnum" > "$report_dir/msgnum.txt" 2>/dev/null || true
+              cat "$rebase_dir/end" > "$report_dir/end.txt" 2>/dev/null || true
+              cat "$rebase_dir/stopped-sha" > "$report_dir/stopped_sha.txt" 2>/dev/null || true
+              cat "$rebase_dir/message" > "$report_dir/stopped_message.txt" 2>/dev/null || true
+            fi
+            git diff --name-only --diff-filter=U > "$report_dir/conflicted_files.txt" 2>/dev/null || true
+            git status --short > "$report_dir/git_status.txt" 2>/dev/null || true
+            git diff > "$report_dir/conflict_diff.txt" 2>/dev/null || true
+            if [ -n "$merge_base" ] && [ -s "$report_dir/conflicted_files.txt" ]; then
+              git diff "$merge_base..$upstream_sha" --pathspec-from-file="$report_dir/conflicted_files.txt" \
+                > "$report_dir/upstream_conflict_diff.txt" 2>/dev/null || true
+            fi
             echo '::error::Upstream rebase conflicted; resolve locally and push main before retrying.'
-            git diff --name-only --diff-filter=U
-            git rebase --abort
+            cat "$report_dir/conflicted_files.txt"
+            git rebase --abort || true
             exit 1
           fi
+          cat "$report_dir/rebase.log"
           echo 'changed=true' >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v6
+        id: setup_node
         if: steps.rebase.outputs.changed == 'true'
         with:
           # Match the release build so validation tests the same toolchain.
@@ -74,22 +123,316 @@ jobs:
           cache: npm
 
       - name: Validate rebased fork
+        id: validate
         if: steps.rebase.outputs.changed == 'true'
         run: |
           # Validate types, lint, unit/component tests, and production bundle before publishing rewritten history.
-          npm ci
-          npm run typecheck
-          npx eslint src/
-          npm test
-          npm run build
+          report_dir="$RUNNER_TEMP/sync-report"
+          mkdir -p "$report_dir"
+          : > "$report_dir/passed_checks.txt"
+
+          # Run each check individually so failures record the exact failing gate and its trimmed output.
+          run_check() {
+            local label="$1"
+            shift
+            echo "::group::$label"
+            set +e
+            "$@" 2>&1 | tee "$report_dir/current_check.log"
+            local rc=${PIPESTATUS[0]}
+            set -e
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              printf '%s\n' "$label" > "$report_dir/failed_check.txt"
+              printf '%s\n' "$rc" > "$report_dir/failed_exit_code.txt"
+              cp "$report_dir/current_check.log" "$report_dir/failed_check.log"
+              exit "$rc"
+            fi
+            printf '%s\n' "$label" >> "$report_dir/passed_checks.txt"
+          }
+
+          run_check 'npm ci' npm ci
+          run_check 'npm run typecheck' npm run typecheck
+          run_check 'npx eslint src/' npx eslint src/
+          run_check 'npm test' npm test
+          run_check 'npm run build' npm run build
 
       - name: Publish rebased main
+        id: publish
         if: steps.rebase.outputs.changed == 'true'
         env:
           ORIGINAL_SHA: ${{ steps.rebase.outputs.original_sha }}
         run: |
           # Update only main, preserving release tags and refusing concurrent edits.
-          git push --force-with-lease="refs/heads/main:$ORIGINAL_SHA" origin HEAD:refs/heads/main
+          report_dir="$RUNNER_TEMP/sync-report"
+          mkdir -p "$report_dir"
+          set +e
+          git push --force-with-lease="refs/heads/main:$ORIGINAL_SHA" origin HEAD:refs/heads/main 2>&1 | tee "$report_dir/push.log"
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            git ls-remote origin refs/heads/main > "$report_dir/remote_head.txt" 2>&1 || true
+            if [ -n "$ORIGINAL_SHA" ]; then
+              git diff --name-only "$ORIGINAL_SHA..HEAD" -- .github/workflows > "$report_dir/workflow_changes.txt" 2>&1 || true
+            fi
+            exit "$rc"
+          fi
+
+      - name: Build failure report
+        id: report
+        if: failure()
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          CREDS_OUTCOME: ${{ steps.creds.outcome }}
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          REBASE_OUTCOME: ${{ steps.rebase.outcome }}
+          SETUP_NODE_OUTCOME: ${{ steps.setup_node.outcome }}
+          VALIDATE_OUTCOME: ${{ steps.validate.outcome }}
+          PUBLISH_OUTCOME: ${{ steps.publish.outcome }}
+          REPORT_DIR: ${{ runner.temp }}/sync-report
+        run: |
+          report_file="$RUNNER_TEMP/sync-report-body.md"
+          python3 - "$report_file" <<'PY'
+          import datetime
+          import os
+          import re
+          import sys
+
+          out_path = sys.argv[1]
+          report_dir = os.environ.get("REPORT_DIR", "")
+          run_url = os.environ.get("RUN_URL", "")
+          event_name = os.environ.get("EVENT_NAME", "unknown")
+
+          def read_file(name):
+              path = os.path.join(report_dir, name)
+              if not report_dir or not os.path.exists(path):
+                  return ""
+              with open(path, "r", encoding="utf-8", errors="replace") as f:
+                  return f.read().strip()
+
+          ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+          def clean(text):
+              text = ANSI_RE.sub("", text)
+              # Collapse carriage-return progress updates (e.g. git/vite/vitest spinners) to the final line.
+              lines = [part.split("\r")[-1] for part in text.splitlines()]
+              return "\n".join(lines).strip()
+
+          def clip(text, max_lines=120, max_chars=9000, from_end=False):
+              text = clean(text)
+              if not text:
+                  return ""
+              lines = text.splitlines()
+              truncated = False
+              if len(lines) > max_lines:
+                  lines = lines[-max_lines:] if from_end else lines[:max_lines]
+                  truncated = True
+              joined = "\n".join(lines)
+              if len(joined) > max_chars:
+                  joined = joined[-max_chars:] if from_end else joined[:max_chars]
+                  truncated = True
+              if truncated:
+                  marker = "... (truncated; see full workflow log) ..."
+                  joined = f"{marker}\n{joined}" if from_end else f"{joined}\n{marker}"
+              return joined
+
+          def md_list(text, prefix="- "):
+              items = [line.strip() for line in text.splitlines() if line.strip()]
+              return "\n".join(f"{prefix}`{item}`" for item in items)
+
+          outcomes = {
+              "creds": os.environ.get("CREDS_OUTCOME", ""),
+              "checkout": os.environ.get("CHECKOUT_OUTCOME", ""),
+              "rebase": os.environ.get("REBASE_OUTCOME", ""),
+              "setup_node": os.environ.get("SETUP_NODE_OUTCOME", ""),
+              "validate": os.environ.get("VALIDATE_OUTCOME", ""),
+              "publish": os.environ.get("PUBLISH_OUTCOME", ""),
+          }
+
+          conflicted_files = read_file("conflicted_files.txt")
+          failed_check = read_file("failed_check.txt")
+
+          if outcomes["creds"] == "failure":
+              stage_title = "Missing `SYNC_FORK_TOKEN` secret"
+              stage_summary = "The `SYNC_FORK_TOKEN` repository secret is empty or not configured."
+          elif outcomes["checkout"] == "failure":
+              stage_title = "Repository checkout failed"
+              stage_summary = "Checkout with `SYNC_FORK_TOKEN` failed — the PAT may be expired, revoked, or missing `Contents` access."
+          elif outcomes["rebase"] == "failure":
+              if conflicted_files:
+                  count = len([l for l in conflicted_files.splitlines() if l.strip()])
+                  stage_title = f"Rebase conflict ({count} file{'s' if count != 1 else ''})"
+                  stage_summary = "Automatic `git rebase` onto `stalwartlabs/webui:main` stopped on a merge conflict."
+              else:
+                  stage_title = "Upstream fetch or rebase failed"
+                  stage_summary = "Fetching `stalwartlabs/webui:main` or starting `git rebase` exited with an error."
+          elif outcomes["setup_node"] == "failure":
+              stage_title = "Node.js toolchain setup failed"
+              stage_summary = "`actions/setup-node@v6` failed before validation could run."
+          elif outcomes["validate"] == "failure":
+              gate = failed_check or "validation check"
+              stage_title = f"Post-rebase validation failed (`{gate}`)"
+              stage_summary = f"The rebase succeeded cleanly, but `{gate}` failed on the rebased tree. Nothing was pushed."
+          elif outcomes["publish"] == "failure":
+              stage_title = "Force-push to `origin/main` rejected"
+              stage_summary = "The rebase and all validation checks passed, but `git push --force-with-lease` was rejected."
+          else:
+              stage_title = "Upstream sync failed"
+              stage_summary = "The sync job exited with an unexpected failure."
+
+          sections = []
+          now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+          sections.append(
+              f"### Failure Summary\n"
+              f"- **Stage:** {stage_title}\n"
+              f"- **Details:** {stage_summary}\n"
+              f"- **Trigger:** `{event_name}` at {now_utc}\n"
+              f"- **Workflow Run:** {run_url}"
+          )
+
+          def esc_cell(s):
+              return s.replace("|", "\\|")
+
+          fork_meta = esc_cell(read_file("fork_head_meta.txt"))
+          upstream_meta = esc_cell(read_file("upstream_head_meta.txt"))
+          merge_base_meta = esc_cell(read_file("merge_base_meta.txt"))
+          counts = read_file("counts.txt").split()
+          if fork_meta or upstream_meta:
+              div_text = f"`{counts[0]}` ahead, `{counts[1]}` behind" if len(counts) == 2 else "unknown"
+              sections.append(
+                  "### Branch State\n"
+                  "| Ref | Commit / Status |\n"
+                  "| --- | --- |\n"
+                  f"| Fork `main` (`origin/main`) | {fork_meta or read_file('original_sha.txt') or 'unknown'} |\n"
+                  f"| Upstream `main` (`stalwartlabs/webui`) | {upstream_meta or read_file('upstream_sha.txt') or 'unknown'} |\n"
+                  f"| Common ancestor (`merge-base`) | {merge_base_meta or read_file('merge_base.txt') or 'unknown'} |\n"
+                  f"| Divergence | {div_text} |"
+              )
+
+          if outcomes["rebase"] == "failure":
+              if conflicted_files:
+                  stopped_sha = read_file("stopped_sha.txt")[:12]
+                  stopped_msg = read_file("stopped_message.txt")
+                  stopped_subject = stopped_msg.splitlines()[0] if stopped_msg else "(unknown commit)"
+                  msgnum = read_file("msgnum.txt")
+                  end = read_file("end.txt")
+                  progress = f" ({msgnum}/{end})" if msgnum and end else ""
+
+                  lines = [
+                      "### Rebase Conflict Details",
+                      f"- **Stopped at fork commit{progress}:** `{stopped_sha}` — {stopped_subject}",
+                      "- **Conflicted files:**",
+                      md_list(conflicted_files, "  - "),
+                  ]
+
+                  overlap = read_file("overlap_files.txt")
+                  conflicted_set = {l.strip() for l in conflicted_files.splitlines() if l.strip()}
+                  other_overlap = [l.strip() for l in overlap.splitlines() if l.strip() and l.strip() not in conflicted_set]
+                  if other_overlap:
+                      lines.append("- **Other files modified in both fork and upstream (may conflict on later commits):**")
+                      lines.append("\n".join(f"  - `{f}`" for f in other_overlap))
+
+                  conflict_diff = clip(read_file("conflict_diff.txt"), max_lines=160, max_chars=12000)
+                  if conflict_diff:
+                      lines.append(
+                          "\n<details>\n<summary>Conflict markers (<code>git diff</code>)</summary>\n\n"
+                          f"````diff\n{conflict_diff}\n````\n\n</details>"
+                      )
+
+                  upstream_conflict_diff = clip(read_file("upstream_conflict_diff.txt"), max_lines=140, max_chars=9000)
+                  if upstream_conflict_diff:
+                      lines.append(
+                          "\n<details>\n<summary>Upstream diff on conflicted files</summary>\n\n"
+                          f"````diff\n{upstream_conflict_diff}\n````\n\n</details>"
+                      )
+
+                  sections.append("\n".join(lines))
+              else:
+                  err_log = clip(read_file("rebase.log") or read_file("fetch.log"), max_lines=100, max_chars=8000, from_end=True)
+                  if err_log:
+                      sections.append(f"### Error Output\n````text\n{err_log}\n````")
+
+          if outcomes["validate"] == "failure":
+              passed = read_file("passed_checks.txt")
+              rc = read_file("failed_exit_code.txt") or "1"
+              check_log = clip(read_file("failed_check.log"), max_lines=150, max_chars=12000, from_end=True)
+              lines = [
+                  "### Validation Failure",
+                  f"- **Failed gate:** `{failed_check or 'unknown'}` (exit code `{rc}`)",
+              ]
+              if passed:
+                  passed_fmt = ", ".join(f"`{c.strip()}`" for c in passed.splitlines() if c.strip())
+                  lines.append(f"- **Passed prior gates:** {passed_fmt}")
+              if check_log:
+                  lines.append(f"\n````text\n{check_log}\n````")
+              sections.append("\n".join(lines))
+
+          if outcomes["publish"] == "failure":
+              push_log = clip(read_file("push.log"), max_lines=80, max_chars=6000, from_end=True)
+              orig = read_file("original_sha.txt")
+              remote_head = read_file("remote_head.txt")
+              wf_changes = read_file("workflow_changes.txt")
+              lines = ["### Push Failure Details"]
+              if remote_head and orig:
+                  remote_sha = remote_head.split()[0]
+                  if remote_sha != orig:
+                      lines.append(
+                          f"- **Concurrent push detected:** `origin/main` moved from `{orig[:12]}` to `{remote_sha[:12]}` during sync."
+                      )
+              if wf_changes:
+                  lines.append(
+                      "- **Workflow files modified:** Rebased commits touch `.github/workflows/`; ensure `SYNC_FORK_TOKEN` has the `workflows` permission."
+                  )
+              if push_log:
+                  lines.append(f"\n````text\n{push_log}\n````")
+              sections.append("\n".join(lines))
+
+          upstream_commits = clip(read_file("upstream_commits.txt"), max_lines=50, max_chars=5000)
+          upstream_stat = clip(read_file("upstream_diffstat.txt"), max_lines=70, max_chars=4000)
+          if upstream_commits:
+              stat_block = f"\n\n````text\n{upstream_stat}\n````" if upstream_stat else ""
+              sections.append(
+                  "<details>\n<summary>Upstream commits to integrate</summary>\n\n"
+                  f"{upstream_commits}{stat_block}\n\n</details>"
+              )
+
+          fork_commits = clip(read_file("fork_commits.txt"), max_lines=50, max_chars=5000)
+          if fork_commits:
+              sections.append(
+                  "<details>\n<summary>Fork commits being rebased</summary>\n\n"
+                  f"{fork_commits}\n\n</details>"
+              )
+
+          sections.append(
+              "### Local Resolution Steps\n"
+              "```bash\n"
+              "git fetch --all --prune\n"
+              "git checkout main\n"
+              "git rebase upstream/main\n"
+              "# Resolve any conflicts, then validate:\n"
+              "npm ci && npm run typecheck && npx eslint src/ && npm test && npm run build\n"
+              "git push --force-with-lease origin main\n"
+              "```\n"
+              "The sync job never pushes before validation passes. Once resolved and pushed (or fixed), rerun **Sync upstream**; this issue closes automatically on the next healthy run."
+          )
+
+          body = "\n\n".join(sections)
+          # Stay well under GitHub's 65,536-char issue body limit and Linux env-var argument bounds.
+          max_body = 45000
+          if len(body) > max_body:
+              suffix = f"\n\n... (report truncated to fit GitHub issue limits — inspect the full logs at {run_url})"
+              body = body[: max_body - len(suffix)] + suffix
+
+          with open(out_path, "w", encoding="utf-8") as f:
+              f.write(body)
+          PY
+
+          delimiter="SYNC_REPORT_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}_$$"
+          {
+            echo "report_body<<$delimiter"
+            cat "$report_file"
+            echo ""
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
 
   report:
     needs: sync
@@ -105,6 +448,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           SYNC_RESULT: ${{ needs.sync.result }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT_BODY: ${{ needs.sync.outputs.report_body }}
         run: |
           # Reuse one exact-title issue instead of opening one every six hours.
           issue_number=$(gh issue list --state open --search '"Upstream sync failed" in:title' \
@@ -112,12 +456,16 @@ jobs:
           if [ "$SYNC_RESULT" = 'failure' ]; then
             # Use a file to preserve Markdown newlines in both create and edit calls.
             body_file="$RUNNER_TEMP/upstream-sync-failure.md"
-            {
-              printf 'Automatic rebase of the fork main branch onto stalwartlabs/webui:main failed.\n\n'
-              printf '[Inspect the failed workflow run](%s).\n\n' "$RUN_URL"
-              printf 'Check the logs for a missing or expired SYNC_FORK_TOKEN, rebase conflicts, failed typecheck/lint/test checks, or a concurrent push.\n\n'
-              printf 'The sync job never pushes before validation passes. Resolve the cause and rerun **Sync upstream**. This issue closes automatically after a successful sync check.\n'
-            } > "$body_file"
+            if [ -n "$REPORT_BODY" ]; then
+              printf '%s\n' "$REPORT_BODY" > "$body_file"
+            else
+              {
+                printf 'Automatic rebase of the fork `main` branch onto `stalwartlabs/webui:main` failed before a diagnostic report could be generated.\n\n'
+                printf '[Inspect the failed workflow run](%s).\n\n' "$RUN_URL"
+                printf 'Check the logs for a missing or expired `SYNC_FORK_TOKEN` secret or an early runner error.\n\n'
+                printf 'The sync job never pushes before validation passes. Resolve the cause and rerun **Sync upstream**. This issue closes automatically after a successful sync check.\n'
+              } > "$body_file"
+            fi
             if [ -n "$issue_number" ]; then
               gh issue edit "$issue_number" --body-file "$body_file"
             else

@@ -21,7 +21,7 @@ interface BlobEditorProps extends WidgetProps<FieldTypeBlobId> {
   addon?: (text: string) => ReactNode;
 }
 
-function BlobEditor({ value, onChange, readOnly, control, addon }: BlobEditorProps) {
+function BlobEditor({ type, value, onChange, readOnly, control, addon }: BlobEditorProps) {
   const { t } = useTranslation();
   const { baseline } = useFormContext();
   const [edited, setEdited] = useState<string | null>(null);

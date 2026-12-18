@@ -30,7 +30,6 @@ import { itemActionDialog, itemActionPrompt } from '@/extensions/itemActions';
 import { hasSeveralOwners, ownerColumnFor } from '@/extensions/listCells';
 import { DELEGATED_ACCOUNT_PICKER, listViewsFor, TABLE_VIEW } from '@/extensions/listViews';
 import { BOOKING_ACCOUNT_OBJECTS } from '@/features/booking/accountObjects';
-import { cn } from '@/lib/utils';
 import { recordRights } from '@/lib/recordRights';
 import type { ItemActionDialog, ListViewDefinition } from '@/extensions/types';
 import { useUIStore } from '@/stores/uiStore';
@@ -233,7 +232,10 @@ function ListHeader({
   const { data: directoryList } = useJmapList('x:Directory', { limit: 1 }, { enabled: isAccountUser });
   const hasExternalDirectory = isAccountUser && (directoryList?.ids.length ?? 0) > 0;
   const canCreate =
-    !hasExternalDirectory && !createBlocked && obj.objectType.type === 'object' && checkers.hasObjectPermission(obj.permissionPrefix, 'Create');
+    !hasExternalDirectory &&
+    !createBlocked &&
+    obj.objectType.type === 'object' &&
+    checkers.hasObjectPermission(obj.permissionPrefix, 'Create');
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 px-1 pb-1 pt-3">
       <div className="min-w-0">
@@ -514,20 +516,22 @@ function DynamicListView({ viewName, schema, resolved, list, account, switcher }
         resolved={resolved}
         list={list}
         account={account}
-        extra={<>
-          {switcher}
-          <ContextualActionBar actions={contextualActions} onSuccess={listState.refetch} />
-          {/* Only table views have loaded rows to export. */}
-          <ExportCsvButton
-            schema={schema}
-            objectName={objectName}
-            fileBase={exportFileBase}
-            columns={list.columns}
-            fields={fields}
-            rows={loadedRows}
-            disabled={listState.isLoading}
-          />
-        </>}
+        extra={
+          <>
+            {switcher}
+            <ContextualActionBar actions={contextualActions} onSuccess={listState.refetch} />
+            {/* Only table views have loaded rows to export. */}
+            <ExportCsvButton
+              schema={schema}
+              objectName={objectName}
+              fileBase={exportFileBase}
+              columns={list.columns}
+              fields={fields}
+              rows={loadedRows}
+              disabled={listState.isLoading}
+            />
+          </>
+        }
         createBlocked={listState.refused}
       />
 
@@ -535,7 +539,11 @@ function DynamicListView({ viewName, schema, resolved, list, account, switcher }
         (delegatedName && listState.refused ? (
           <DelegationRefusal name={delegatedName} />
         ) : (
-          <ListError message={listState.error} onRetry={listState.refetch} onDismiss={listState.clientMode ? listState.clearClientOverrides : undefined} />
+          <ListError
+            message={listState.error}
+            onRetry={listState.refetch}
+            onDismiss={listState.clientMode ? listState.clearClientOverrides : undefined}
+          />
         ))}
       {actions.error && <ListError message={actions.error} onDismiss={actions.clearError} />}
 

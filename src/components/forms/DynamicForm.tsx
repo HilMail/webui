@@ -363,7 +363,7 @@ export function DynamicForm({
             )}
           </p>
           <div className="mt-5">
-            <Button type="button" variant="outline" onClick={() => navigate(-1)}>
+            <Button type="button" variant="outline" onClick={model.goBack}>
               {t('common.back', 'Back to Accounts')}
             </Button>
           </div>
@@ -388,7 +388,7 @@ export function DynamicForm({
             )}
           </p>
           <div className="mt-5">
-            <Button type="button" variant="outline" onClick={() => navigate(-1)}>
+            <Button type="button" variant="outline" onClick={model.goBack}>
               {t('common.back', 'Back')}
             </Button>
           </div>

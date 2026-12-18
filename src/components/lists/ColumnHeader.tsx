@@ -9,7 +9,6 @@ import { ArrowUpDown, ChevronDown, ChevronUp } from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import type { Column } from '@/types/schema';
-import { cn } from '@/lib/utils';
 import type { ListSort } from './listUrlState';
 
 export const HEADER_CELL =

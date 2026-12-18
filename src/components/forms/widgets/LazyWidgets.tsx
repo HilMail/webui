@@ -24,4 +24,3 @@ export function LazySieveEditor(props: SieveEditorProps) {
     </Suspense>
   );
 }
-

@@ -95,18 +95,18 @@ export function useDynamicList(
 
   // Both query modes need permissions and delegated account properties for row actions.
   const pageParams = buildListPageParams(
-      state,
-      effectiveList,
-      objectName ?? '',
-      pageSize,
-      labelProperty,
-      objectName
-        ? [
-            ...itemActionProperties(objectName),
-            ...ownerColumnProperties(schema, objectName),
-            ...(withRights ? [RIGHTS_PROPERTY] : []),
-          ]
-        : [],
+    state,
+    effectiveList,
+    objectName ?? '',
+    pageSize,
+    labelProperty,
+    objectName
+      ? [
+          ...itemActionProperties(objectName),
+          ...ownerColumnProperties(schema, objectName),
+          ...(withRights ? [RIGHTS_PROPERTY] : []),
+        ]
+      : [],
   );
   const plan = planClientMode(effectiveList, objectName ?? '', state);
   const allProperties =

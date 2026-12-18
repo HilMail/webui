@@ -23,7 +23,7 @@ import {
   useFormContext,
 } from '@/components/forms/formContext';
 import { fieldPath, requiredMarker } from '@/components/forms/formLogic';
-import { getExternalPolicyFieldNotice } from "@/lib/externalPolicyNotices";
+import { getExternalPolicyFieldNotice } from '@/lib/externalPolicyNotices';
 import { resolveObject } from '@/lib/schemaResolver';
 import { cn } from '@/lib/utils';
 import type { ControlProps } from '@/components/forms/widgets/types';

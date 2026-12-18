@@ -49,6 +49,14 @@ if (typeof Element !== 'undefined') {
   }
 }
 
+// jsdom has no layout engine. The list measures once on mount and subscribes for subsequent resizes.
+class TestResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+globalThis.ResizeObserver = TestResizeObserver;
+
 // Ensure each test starts with an unmounted DOM tree when explicit globals are disabled.
 afterEach(() => {
   cleanup();
